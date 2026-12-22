@@ -10,6 +10,13 @@ import {
 import { fetchLiveWeather, searchPlaces, friendlyAdvice } from './weather.js';
 import { fetchNasaLiveWildfires, fetchLiveAirQuality } from './realtime.js';
 import { fetchAllTables, insertRow, updateRow, deleteRow, subscribeToEnvirovaChanges } from './supabase.js';
+import {
+  runEnsemblePrediction,
+  runPhysicsTerrainModel,
+  optimizeFleetAllocation,
+  runMultiAgentAssessment,
+  estimateEnvironmentalResilience
+} from './fireline.js';
 import { EnvirovaMap } from './map.js';
 import { computeSafeRoute } from './routing.js';
 import { WatchtowerFeedSimulator, analyzeImageForSmoke } from './smoke.js';
@@ -31,6 +38,7 @@ import {
 
 const VIEW_META = {
   command: ['Command Map & AI Risk', 'Live satellite fire hotspots, thermal risk heatmap & automated GPS monitoring'],
+  fireline: ['MISSION 01 — The Fireline AI', '3-Model Ensemble Prediction · Rothermel Terrain Physics · Multi-Agent Response · Resource Optimisation'],
   'gps-alerts': ['GPS Monitor & AI Auto-Alert', 'Auto-alerts stored numbers when Temp > 42°C & RH < 30% OR AI Fire Risk > 80%'],
   satellite: ['Satellite Fire Detection', 'VIIRS & MODIS thermal hotspot anomalies synced with Supabase'],
   spread: ['Fire Spread Simulation', 'Wind-driven elliptical spread projections over your active forest zone'],
@@ -139,6 +147,7 @@ function switchView(viewId) {
   $('sidebar').classList.remove('open');
 
   if (viewId === 'command') map.invalidate();
+  if (viewId === 'fireline') renderFirelineView();
   if (viewId === 'rainfall') renderRainfallView();
   if (viewId === 'history') renderHistoryView();
   if (viewId === 'smoke' && watchtower) watchtower.start();
@@ -974,11 +983,128 @@ async function connectLaptopGpsAndSave({ switchToGpsView = true } = {}) {
   }
 }
 
+function renderFirelineView() {
+  const z = getSelectedZone();
+  if (!z || !$('flEnsembleScore')) return;
+  const w = state.weatherData || {};
+
+  // 1. 3-Model Hybrid Ensemble Prediction (keeps original Envirova AI model intact!)
+  const ens = runEnsemblePrediction(
+    {
+      tempC: w.tempC ?? z.last_temp_c ?? 38,
+      humidityPct: w.humidityPct ?? z.last_humidity_pct ?? 26,
+      windKmh: w.windKmh ?? z.last_wind_kmh ?? 24,
+      rainfallMm: w.rainfallMm ?? z.last_rainfall_mm ?? 0.2,
+      soilMoisturePct: w.soilMoisturePct ?? 24,
+      vegetationMoisture: w.moistureTier || z.vegetation_moisture || 'low',
+      slopeDeg: z.slope_deg ?? 18,
+      historicalFireCount: z.historical_fire_count ?? 10
+    },
+    w.forecast || [],
+    w.hourly24 || []
+  );
+
+  $('flZoneName').textContent = z.name;
+  $('flEnsembleScore').textContent = `${ens.ensembleScore}/100`;
+  $('flEnsembleScore').style.color = ens.color;
+  $('flEnsembleBadge').textContent = ens.label;
+  $('flEnsembleBadge').style.background = `${ens.color}22`;
+  $('flEnsembleBadge').style.color = ens.color;
+  $('flEnsembleBadge').style.borderColor = `${ens.color}55`;
+  $('flEnsembleBar').style.width = `${ens.ensembleScore}%`;
+  $('flEnsembleBar').style.background = `linear-gradient(90deg, #f59e0b, ${ens.color})`;
+  $('flConsensusTag').textContent = `CONSENSUS ${ens.confidencePct}%`;
+  $('flTimeToCrit').innerHTML = `<strong>24h Forecast:</strong> ${esc(ens.timeToCritical)} · FFMC Proxy: <b>${ens.ffmcProxy}</b> · 3-Day Rain: <b>${ens.upcomingRain3d} mm</b>`;
+
+  $('flModelsBreakdown').innerHTML = ens.models.map((m) => {
+    const col = m.score >= 80 ? '#ef4444' : m.score >= 65 ? '#f97316' : m.score >= 45 ? '#f59e0b' : '#10b981';
+    return `
+      <div class="model-row">
+        <div class="model-row-head">
+          <span><strong>${esc(m.name)}</strong> <span class="dim">(${m.weight})</span></span>
+          <strong class="mono" style="color:${col};">${m.score}/100</strong>
+        </div>
+        <div class="dim" style="font-size:0.71rem;margin-top:2px;">${esc(m.desc)}</div>
+        <div class="model-row-bar"><div style="width:${m.score}%;background:${col};"></div></div>
+      </div>`;
+  }).join('');
+
+  // 2. Resource Optimisation Engine (Fleet Allocator)
+  const fleet = {
+    tenders: Number($('optTenders')?.value ?? 8),
+    drones: Number($('optDrones')?.value ?? 6),
+    crews: Number($('optCrews')?.value ?? 12)
+  };
+  const opt = optimizeFleetAllocation(state.forestAreas, [...state.nasaEvents, ...state.hotspots], fleet);
+  $('optSummaryGrid').innerHTML = `
+    <div class="rule-box"><span>Avg Containment Potential</span><strong style="color:#10b981;">${opt.summary.avgContainment}%</strong></div>
+    <div class="rule-box"><span>Est. Protected Forest</span><strong style="color:#38bdf8;">${opt.summary.totalProtectedHa.toLocaleString()} ha</strong></div>
+    <div class="rule-box ${opt.summary.deficit ? 'triggered' : ''}"><span>Under-Resourced High-Risk Zones</span><strong>${opt.summary.deficit} zone${opt.summary.deficit === 1 ? '' : 's'}</strong></div>
+  `;
+  $('optTableBody').innerHTML = opt.allocations.map((a) => `
+    <tr>
+      <td><strong>${esc(a.name)}</strong></td>
+      <td><span class="tag ${a.composite >= 80 ? 'tag-critical' : a.composite >= 65 ? 'tag-high' : 'tag-moderate'}">${a.priority}</span></td>
+      <td class="mono">${a.tenders}</td>
+      <td class="mono">${a.drones}</td>
+      <td class="mono">${a.crews}</td>
+      <td class="mono"><strong>${a.containmentPct}%</strong></td>
+      <td class="mono">${a.protectedHa} ha</td>
+      <td class="mono">${a.etaMin} min</td>
+    </tr>`).join('');
+
+  // 3. Autonomous Multi-Agent System
+  const allocRow = opt.allocations.find((a) => a.id === z.id) || opt.allocations[0];
+  const agents = runMultiAgentAssessment(z, ens, state.nasaEvents.length + state.hotspots.length, state.smokeEvents.length, allocRow);
+  $('flAgentsGrid').innerHTML = agents.map((ag, i) => `
+    <div class="agent-card" data-agent-idx="${i}" style="--acol:${ag.color};">
+      <div class="agent-card-head">
+        <span><strong>${esc(ag.agent)}</strong> <span class="dim">· ${esc(ag.role)}</span></span>
+        <span class="tag" style="background:${ag.color}22;color:${ag.color};border:1px solid ${ag.color}55;">${esc(ag.status)}</span>
+      </div>
+      <p>${esc(ag.action)}</p>
+    </div>`).join('');
+
+  // 4. Physics Terrain, Crown-Fire & What-If Containment + Environmental Resilience
+  const fuelType = $('flFuel')?.value || 'scrub';
+  const slopeDeg = Number($('flSlope')?.value ?? z.slope_deg ?? 22);
+  const windKmh = Number($('flWind')?.value ?? w.windKmh ?? 30);
+  $('lblFlSlope').textContent = `${slopeDeg}°`;
+  $('lblFlWind').textContent = `${windKmh} km/h`;
+
+  const phys = runPhysicsTerrainModel({
+    fuelType,
+    slopeDeg,
+    windKmh,
+    humidityPct: w.humidityPct ?? z.last_humidity_pct ?? 22,
+    windAlignedWithSlope: ($('flSlopeAlign')?.value || 'yes') === 'yes',
+    firebreak: $('chkFirebreak')?.checked,
+    aerialDrones: $('chkDrones')?.checked,
+    backburn: $('chkBackburn')?.checked
+  });
+  const res = estimateEnvironmentalResilience(z, phys.area6hHa, fuelType);
+
+  $('flBehaviorTag').textContent = phys.behavior;
+  $('flBehaviorTag').style.color = phys.behaviorColor;
+  $('flBehaviorTag').style.borderColor = `${phys.behaviorColor}66`;
+  $('flBehaviorTag').style.background = `${phys.behaviorColor}20`;
+  $('flSavedTag').textContent = `${phys.reductionPct}% REDUCED`;
+  $('flIntensity').textContent = `${phys.intensityKwM.toLocaleString()} kW/m`;
+  $('flFlameLen').textContent = `Flame: ${phys.flameLengthM} m · Slope φs=${phys.phiSlope}`;
+  $('flSpotDist').textContent = `${phys.spotDistKm} km`;
+  $('flRateOut').textContent = `Spread rate: ${phys.rateKmH} km/h`;
+  $('flArea6h').textContent = `${phys.area6hHa} ha`;
+  $('flAreaSaved').textContent = phys.hectaresSaved > 0 ? `Saved: ${phys.hectaresSaved} ha!` : 'No containment active';
+  $('flCarbon').textContent = `${res.carbonTonsCO2.toLocaleString()} tCO₂`;
+  $('flRecovery').textContent = `Recovery: ~${res.recoveryYears} yrs · Resilience ${res.resilienceScore}/100`;
+}
+
 function renderAll() {
   updateConnectivityUI();
   renderFriendlyHeroStrip();
   renderKPIs();
   renderCommandAiCard();
+  if (state.view === 'fireline') renderFirelineView();
   renderChecklist();
   renderLaptopGpsTelemetry();
   renderGpsAreasTable();
@@ -1056,6 +1182,7 @@ function generateSitrep() {
 
 // ---------------- COMMAND PALETTE ----------------
 const CMD_ACTIONS = [
+  { label: 'Go to MISSION 01: The Fireline AI', hint: 'Mission 01', run: () => switchView('fireline') },
   { label: 'Go to Command Map', hint: 'View', run: () => switchView('command') },
   { label: 'Open GPS & AI Auto-Alert Lab', hint: 'View', run: () => switchView('gps-alerts') },
   { label: 'Add GPS Forest Area', hint: 'Action', run: () => openModal('addAreaModal') },
@@ -1126,6 +1253,33 @@ function bindEvents() {
       document.querySelectorAll('#basemapChips .map-chip').forEach((c) => c.classList.remove('active'));
       chip.classList.add('active');
       map.setBasemap(chip.dataset.basemap);
+    });
+  });
+
+  // Mission 01 — The Fireline AI controls
+  ['flFuel', 'flSlopeAlign', 'flSlope', 'flWind', 'chkFirebreak', 'chkDrones', 'chkBackburn'].forEach((id) => {
+    $(id)?.addEventListener('input', renderFirelineView);
+    $(id)?.addEventListener('change', renderFirelineView);
+  });
+  $('btnOptimizeFleet')?.addEventListener('click', () => {
+    renderFirelineView();
+    toast('Fleet resource allocation re-optimized across all monitored Supabase zones!');
+    logActivity('Tactical Agent re-optimized tenders, drones & crews across forest zones.', 'sky');
+  });
+  $('btnRunMultiAgent')?.addEventListener('click', () => {
+    renderFirelineView();
+    const cards = Array.from(document.querySelectorAll('#flAgentsGrid .agent-card'));
+    $('flAgentRunTag').textContent = 'RUNNING…';
+    cards.forEach((c) => c.classList.remove('active-pulse'));
+    cards.forEach((c, idx) => {
+      setTimeout(() => {
+        c.classList.add('active-pulse');
+        if (idx === cards.length - 1) {
+          $('flAgentRunTag').textContent = 'CONSENSUS READY';
+          logActivity('Multi-Agent Mission completed: Sentinel → Forecast → Tactical → Evac consensus reached.', 'emerald');
+          toast('🤖 Multi-Agent consensus complete! Optimal fleet & safe evac corridor ready.');
+        }
+      }, idx * 380);
     });
   });
 
