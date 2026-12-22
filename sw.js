@@ -1,4 +1,4 @@
-const CACHE_NAME = 'envirova-v1.4.0';
+const CACHE_NAME = 'envirova-v1.5.0';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -7,6 +7,7 @@ const APP_SHELL = [
   '/js/config.js',
   '/js/supabase.js',
   '/js/ai-model.js',
+  '/js/fireline.js',
   '/js/weather.js',
   '/js/realtime.js',
   '/js/routing.js',
