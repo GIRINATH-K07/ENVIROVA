@@ -1052,6 +1052,90 @@ input[type='range'] { width: 100%; accent-color: var(--emerald); cursor: pointer
   font-family: var(--font-mono);
 }
 
+/* Mission 01 — The Fireline Intelligence Suite */
+.fireline-hero {
+  background: linear-gradient(120deg, rgba(249, 115, 22, 0.16), rgba(14, 24, 21, 0.94) 55%, rgba(16, 185, 129, 0.12));
+  border-color: rgba(249, 115, 22, 0.36);
+}
+
+.model-row {
+  background: rgba(5, 9, 8, 0.7);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+.model-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.model-row-bar {
+  margin-top: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.model-row-bar div {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.45s ease;
+}
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 9px;
+}
+
+.agent-card {
+  background: rgba(5, 9, 8, 0.72);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--acol, #10b981);
+  border-radius: 10px;
+  padding: 10px 12px;
+  transition: border-color 0.25s ease, transform 0.2s ease;
+}
+
+.agent-card.active-pulse {
+  transform: translateX(3px);
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.14);
+}
+
+.agent-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.82rem;
+  margin-bottom: 3px;
+}
+
+.agent-card p {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(5, 9, 8, 0.72);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.toggle-chip input { accent-color: var(--emerald); }
+
 /* Responsive */
 @media (max-width: 1120px) {
   .grid-map, .friendly-strip { grid-template-columns: 1fr; }
